@@ -42,6 +42,9 @@
 #include "lpm-levels.h"
 #include <trace/events/power.h>
 #include "../clk/clk.h"
+#ifdef CONFIG_DRM
+#include <drm/drm_notifier_mi.h>
+#endif
 #define CREATE_TRACE_POINTS
 #include <trace/events/trace_msm_low_power.h>
 
@@ -123,8 +126,46 @@ static void cluster_prepare(struct lpm_cluster *cluster,
 static bool print_parsed_dt;
 module_param_named(print_parsed_dt, print_parsed_dt, bool, 0664);
 
+#ifdef CONFIG_DRM
+static bool sleep_disabled = true;
+module_param_named(sleep_disabled, sleep_disabled, bool, 0444);
+
+static int lpm_drm_notify(struct notifier_block *nb,
+        unsigned long val, void *data)
+{
+    struct mi_drm_notifier *evdata = data;
+    unsigned int blank;
+
+    if (val != MI_DRM_EVENT_BLANK || !evdata || !evdata->data)
+        return 0;
+
+    blank = *(int *)(evdata->data);
+
+    switch (blank) {
+    case MI_DRM_BLANK_UNBLANK:
+        sleep_disabled = true;
+        wake_up_all_idle_cpus();
+        break;
+    case MI_DRM_BLANK_POWERDOWN:
+    case MI_DRM_BLANK_LP1:
+    case MI_DRM_BLANK_LP2:
+        sleep_disabled = false;
+        wake_up_all_idle_cpus();
+        break;
+    default:
+        break;
+    }
+
+    return NOTIFY_OK;
+}
+
+static struct notifier_block lpm_drm_nb = {
+    .notifier_call = lpm_drm_notify,
+};
+#else
 static bool sleep_disabled;
 module_param_named(sleep_disabled, sleep_disabled, bool, 0664);
+#endif
 
 /**
  * msm_cpuidle_get_deep_idle_latency - Get deep idle latency value
@@ -1793,6 +1834,11 @@ static int lpm_probe(struct platform_device *pdev)
 	struct kobject *module_kobj = NULL;
 	struct md_region md_entry;
 
+#ifdef CONFIG_DRM
+	ret = mi_drm_register_client(&lpm_drm_nb);
+	if (ret < 0)
+		pr_err("Failed to register drm notifier: %d\n", ret);
+#endif
 	get_online_cpus();
 	lpm_root_node = lpm_of_parse_cluster(pdev);
 
