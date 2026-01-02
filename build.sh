@@ -1,334 +1,212 @@
 #!/bin/bash
 
-source ../settings.sh
+# Colors
+NC='\033[0m'
+RED='\033[0;31m'
+LRD='\033[1;31m'
+LGR='\033[1;32m'
+YLW='\033[0;33m'
 
-#
-#   settings.sh (example)
-#
-# export VERSION="1.x.x"
-# export BUILD=1
-# export PREFIX="e"
-# export DESC="description"
-# export DEVICE="alioth"
-# export TGTOKEN=bot_id
-# export LAST=last commit hash for generation changelog
-# export TYPE="test or early"
-# export LEVEL=1
-# export EXTRA=""
-# export ONLY=""
-# export SHAK=hash commit for squash revert KSU
-# export SHAB=hash commit for 5k battery
-# export SHAB2=if need more commits for 5k battery
-#
+# Device
+DEVICE="$1"
+ZIP_FLAG="$2"
 
-MAIN=/home/timisong
-
-KERNEL=$PWD
-
-CLANG=$MAIN/clang
-GCC_ARM=$MAIN/arm-linux-androideabi-4.9
-GCC_AARCH64=$MAIN/aarch64-linux-android-4.9
-
-check_and_clone() {
-    local dir=$1
-    local repo=$2
-    local name=$3
-
-    if [ ! -d $dir ]; then
-        echo Папка $dir не существует. Клонирование $repo
-        cd $MAIN
-        git clone $repo $name
-    fi
-}
-
-check_and_wget() {
-    local dir=$1
-    local repo=$2
-
-    if [ ! -d $dir ]; then
-        echo Папка $dir не существует. Клонирование $repo
-        mkdir $dir
-        cd $dir
-        wget -O clang.tar.gz $repo
-        tar -zxvf clang.tar.gz
-        rm -rf clang.tar.gz
-        cd ../kernel_xiaomi_sm8250
-    fi
-}
-
-build() {
-    START=$(date +%s)
-    git log $LAST..HEAD > ../changelog.txt
-    BRANCH=$(git branch --show-current)
-
-    MAGICTIME=$MAIN/MagicTime-$DEVICE
-
-    ANYKERNEL_LINK=https://github.com/TIMISONG-dev/MagicTime-$DEVICE
-
-    if [ ! -d $MAGICTIME ]; then
-        mkdir -p $MAGICTIME
-
-        if [ ! -d $MAGICTIME/Anykernel ]; then
-            git clone $ANYKERNEL_LINK $MAGICTIME/Anykernel
-
-            mv $MAGICTIME/Anykernel/* $MAGICTIME/
-
-            rm -rf $MAGICTIME/Anykernel
-        fi
-    else
-        if [ -d $MAGICTIME/.git ]; then
-            rm -rf $MAGICTIME/.git
-        fi
-    fi
-
-    if [ $DEVICE = pipa ]; then
-        IMG=$MAGICTIME/kernels/Image
-        DTB=$MAGICTIME/kernels/dtb
-        DTBO=$MAGICTIME/kernels/dtbo.img
-    else
-        IMG=$MAGICTIME/Image
-        DTB=$MAGICTIME/dtb
-        DTBO=$MAGICTIME/dtbo.img
-    fi
-
-    make O="$OUT" \
-            ${DEVICE}_defconfig \
-            vendor/xiaomi/magictime-common.config
-
-    # Компиляция ядра
-    make -j $(nproc) \
-                O="$OUT" \
-                CC="ccache clang" \
-                HOSTCC=gcc \
-                LD=ld.lld \
-                AS=llvm-as \
-                AR=llvm-ar \
-                NM=llvm-nm \
-                OBJCOPY=llvm-objcopy \
-                OBJDUMP=llvm-objdump \
-                STRIP=llvm-strip \
-                LLVM=1 \
-                LLVM_IAS=1 \
-                V=$VERBOSE 2>&1 | tee build.log
-
-    find $DTS -name '*.dtb' -exec cat {} + > $DTB
-    find $DTS -name 'Image' -exec cat {} + > $IMG
-    find $DTS -name 'dtbo.img' -exec cat {} + > $DTBO
-
-    END=$(date +%s)
-    ELAPSED=$((END - START))
-
-    CAPTION="MagicTime ${VERSION}${PREFIX}${BUILD}"
-    CAPTION="${CAPTION}"$'\n'"desc: ${DESC}"$'\n'"branch: ${BRANCH}"$'\n'"Длительность: $ELAPSED секунд"
-    CHANGELOG="../changelog.txt"
-
-    if grep -q -E "Ошибка 2|Error 2" build.log; then
-        echo Ошибка: Сборка завершилась с ошибкой
-
-        if [ "$TYPE" = "early" ]; then
-            curl -s -X POST https://api.telegram.org/bot$TGTOKEN/sendMessage \
-            -d chat_id=@magictimekernel \
-            -d text="Ошибка в компиляции!" \
-            -d message_thread_id=38153
-
-            curl -s -X POST https://api.telegram.org/bot$TGTOKEN/sendDocument?chat_id=@magictimekernel \
-            -F document=@./build.log \
-            -F message_thread_id=38153
-
-            if [ -s "$CHANGELOG" ]; then
-                curl -s -X POST https://api.telegram.org/bot$TGTOKEN/sendDocument?chat_id=@magictimekernel \
-                -F document=@../changelog.txt \
-                -F message_thread_id=38153
-            fi
-        else
-            curl -s -X POST https://api.telegram.org/bot$TGTOKEN/sendMessage \
-            -d chat_id=@magictimekernel \
-            -d text="Ошибка в компиляции!" \
-            -d message_thread_id=79346
-
-            curl -s -X POST https://api.telegram.org/bot$TGTOKEN/sendDocument?chat_id=@magictimekernel \
-            -F document=@./build.log \
-            -F message_thread_id=79346
-        fi            
-    else
-        echo Общее время выполнения: $ELAPSED секунд
-
-        cd $MAGICTIME
-
-        if [ "$TYPE" = "test" ]; then
-            7z a -mx9 MagicTime-$DEVICE-$FILE.zip * -x!*.zip
-        else
-            7z a -mx9 MagicTime-$DEVICE-$BUILD_DATE.zip * -x!*.zip
-        fi
-
-        if [ "$TYPE" = "test" ]; then
-            curl -s -X POST https://api.telegram.org/bot$TGTOKEN/sendDocument?chat_id=@magictimekernel \
-            -F document=@./MagicTime-$DEVICE-$FILE.zip \
-            -F caption="${CAPTION}" \
-            -F message_thread_id=79346
-        else
-            curl -s -X POST https://api.telegram.org/bot$TGTOKEN/sendDocument?chat_id=@magictimekernel \
-            -F document=@./MagicTime-$DEVICE-$BUILD_DATE.zip \
-            -F caption="${CAPTION}" \
-            -F message_thread_id=38153
-        fi
-
-        if [ "$TYPE" = "early" ] && [ -s "$CHANGELOG" ]; then
-            curl -s -X POST https://api.telegram.org/bot$TGTOKEN/sendDocument?chat_id=@magictimekernel \
-            -F document=@"$CHANGELOG" \
-            -F caption="Changelog" \
-            -F message_thread_id=38153
-        fi
-
-        if [ "$TYPE" = "test" ]; then
-            rm -rf MagicTime-$DEVICE-$FILE.zip
-        else
-            rm -rf MagicTime-$DEVICE-$BUILD_DATE.zip
-        fi
-
-        BUILD=$((BUILD + 1))
-
-        cd $KERNEL
-        LAST=$(git log -1 --format=%H)
-
-        sed -i "s/LAST=.*/LAST=$LAST/" ../settings.sh
-        sed -i "s/BUILD=.*/BUILD=$BUILD/" ../settings.sh
-    fi
-}
-
-check_and_wget $CLANG \
-    https://github.com/liliumproject/clang/releases/download/20250912/lilium_clang-20250912.tar.gz
-check_and_clone $GCC_ARM \
-    https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9 \
-        arm-linux-androideabi-4.9
-check_and_clone $GCC_AARCH64 \
-    https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9 \
-        aarch64-linux-android-4.9
-
-export PATH=$CLANG/bin:$GCC_AARCH64/bin:$GCC_ARM/bin:$PATH
-export ARCH=arm64
-export CROSS_COMPILE=aarch64-linux-gnu-
-export CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
-export KBUILD_BUILD_USER=TIMISONG
-export KBUILD_BUILD_HOST=timisong-dev
-
-BUILD_DATE=$(date '+%Y-%m-%d_%H-%M-%S')
-
-OUT=out
-
-# Early build
-if [ $LEVEL = 1 ] && [ $TYPE = early ]; then
-    build
-    clear
+# Output usage help
+if [ -z "$DEVICE" ]; then
+  echo -e "${RED}Error: No device specified!${NC}"
+  echo -e "Usage: ./build.sh <device_name> [-z]"
+  echo -e "Example: ./build.sh alioth (just compiles)"
+  echo -e "Example: ./build.sh alioth -z (compiles and generates the zip file.)"
+  exit 1
 fi
 
-# Test builds
-if [ "$TYPE" = "test" ]; then
-    # Format: "DEVICE:BRANCH:MOD_KSU:MOD_BATTERY:DESC:FILE"
-    CONFIGS=(
-        "alioth:magictime-new:ksu:stk:POCO F3 AOSP:AOSP-KSU"
-        "alioth:magictime-new:no_ksu:stk:POCO F3 AOSP without KSU:AOSP-NONKSU"
-        "alioth:magictime-new:ksu:5k:POCO F3 AOSP 5k battery:AOSP-KSU-5K"
-        "alioth:magictime-new:no_ksu:5k:POCO F3 AOSP without KSU 5k battery:AOSP-NONKSU-5K"
-        "alioth:magictime-miui:ksu:stk:POCO F3 MIUI:MIUI-KSU"
-        "alioth:magictime-miui:no_ksu:stk:POCO F3 MIUI without KSU:MIUI-NONKSU"
-        "alioth:magictime-miui:ksu:5k:POCO F3 MIUI 5k battery:MIUI-KSU-5K"
-        "alioth:magictime-miui:no_ksu:5k:POCO F3 MIUI without KSU 5k battery:MIUI-NONKSU-5K"
-
-        "pipa:magictime-new:ksu:stk:Mi Pad 6 AOSP:AOSP-KSU"
-        "pipa:magictime-new:no_ksu:stk:Mi Pad 6 AOSP without KSU:AOSP-NONKSU"
-        "pipa:magictime-miui:ksu:stk:Mi Pad 6 MIUI:MIUI-KSU"
-        "pipa:magictime-miui:no_ksu:stk:Mi Pad 6 MIUI without KSU:MIUI-NONKSU"
-
-	    "apollo:magictime-new:ksu:stk:Mi 10T AOSP:AOSP-KSU"
-	    "apollo:magictime-new:no_ksu:stk:Mi 10T AOSP without KSU:AOSP-NONKSU"
-        "apollo:magictime-miui:ksu:stk:Mi 10T MIUI:MIUI-KSU"
-	    "apollo:magictime-miui:no_ksu:stk:Mi 10T MIUI without KSU:MIUI-NONKSU"
-    )
-
-    if [ -n "$ONLY" ]; then
-        TARGET_CONFIGS=()
-
-        if [[ "$ONLY" =~ ^[0-9]+$ ]]; then
-            IDX_ONLY=$((ONLY - 1))
-            if [ "$IDX_ONLY" -ge 0 ] && [ "$IDX_ONLY" -lt "${#CONFIGS[@]}" ]; then
-                TARGET_CONFIGS+=("${CONFIGS[$IDX_ONLY]}")
-            else
-                echo "Ошибка: ONLY=$ONLY выходит за массив (элементов: ${#CONFIGS[@]})"
-                exit 1
-            fi
-        else
-            for cfg in "${CONFIGS[@]}"; do
-                if [[ "$cfg" == *"$ONLY"* ]]; then
-                    TARGET_CONFIGS+=("$cfg")
-                fi
-            done
-        fi
-
-        if [ "${#TARGET_CONFIGS[@]}" -eq 0 ]; then
-            echo "Ошибка: Нет конфигураций, соответствующих ONLY='$ONLY'"
-            exit 1
-        fi
-
-        CONFIGS=("${TARGET_CONFIGS[@]}")
-        LEVEL=1
-    fi
-
-    while true; do
-        IDX=$((LEVEL - 1))
-
-        if [ "$IDX" -ge "${#CONFIGS[@]}" ]; then
-            if [ -z "$ONLY" ]; then
-                LEVEL=1
-                EXTRA=""
-                sed -i "s/LEVEL=.*/LEVEL=1/" ../settings.sh
-                sed -i "s/EXTRA=.*/EXTRA=\"\"/ " ../settings.sh
-            fi
-            git checkout magictime-new >/dev/null 2>&1
-            git reset --hard origin/magictime-new >/dev/null 2>&1
-            clear
-            exit 0
-        fi
-
-        IFS=':' read -r DEVICE BRANCH MOD_KSU MOD_BATTERY DESC FILE <<< "${CONFIGS[$IDX]}"
-
-        echo "=== Сборка уровня $LEVEL / ${#CONFIGS[@]}: $DESC ==="
-
-        git checkout "$BRANCH" >/dev/null 2>&1
-        git fetch origin "$BRANCH" >/dev/null 2>&1 || true
-        git reset --hard "origin/$BRANCH" >/dev/null 2>&1
-
-        if [ "$MOD_BATTERY" = "5k" ]; then
-            git cherry-pick "$SHAB" >/dev/null 2>&1
-            git cherry-pick "$SHAB2" >/dev/null 2>&1
-            if [ $? -ne 0 ]; then
-                git cherry-pick --abort >/dev/null 2>&1
-                exit 1
-            fi
-        fi
-
-        if [ "$MOD_KSU" = "no_ksu" ]; then
-            git cherry-pick "$SHAK" >/dev/null 2>&1
-            if [ $? -ne 0 ]; then
-                git cherry-pick --abort >/dev/null 2>&1
-                exit 1
-            fi
-        fi
-
-        if [ "$EXTRA" = "!4" ]; then
-            git cherry-pick "$SHAK" || true
-        elif [ "$EXTRA" = "!10" ]; then
-            git cherry-pick "$SHAK" || true
-        fi
-
-        if build; then
-            NEXT_LEVEL=$((LEVEL + 1))
-            sed -i "s/LEVEL=.*/LEVEL=$NEXT_LEVEL/" ../settings.sh
-            LEVEL=$NEXT_LEVEL
-            clear
-        else
-            echo "Ошибка сборки на уровне $LEVEL ($DESC)"
+# Dependency Check
+check_deps() {
+    echo -e "${YLW}########### Checking Dependencies ############${NC}"
+    local deps=("zip" "curl" "git" "make" "python3" "sha256sum")
+    for dep in "${deps[@]}"; do
+        if ! command -v "$dep" &> /dev/null; then
+            echo -e "${RED}Error: $dep is not installed. Please install it to continue.${NC}"
             exit 1
         fi
     done
+    echo -e "${LGR}Dependencies: OK!${NC}"
+}
+
+# Date
+TM=$(date '+%Y%m%d-%H%M')
+
+kernel_dir="${PWD}"
+objdir="${kernel_dir}/out"
+anykernel=$HOME/anykernel
+kernel_name="Magictime"
+zip_name="$kernel_name-${DEVICE}-${TM}.zip"
+TC_DIR="${PWD}/tc"
+LOG_FILE="${PWD}/build_log.txt"
+
+# Clang
+export PATH="$TC_DIR/bin:$PATH"
+if ! [ -d "$TC_DIR" ]; then
+	echo "AOSP clang not found! Cloning to $TC_DIR..."
+	if ! git clone --depth=1 https://gitlab.com/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-r596125 "$TC_DIR"; then
+		echo "Cloning failed! Aborting..."
+		exit 1
+	fi
 fi
+
+echo -e "${LGR}######### Clang version #########${NC}"
+$TC_DIR/bin/clang --version
+
+# Exports
+export CONFIG_FILE="${DEVICE}_defconfig"
+export ARCH=arm64
+export SUBARCH=arm64
+export KBUILD_BUILD_HOST=viktor
+export KBUILD_BUILD_USER=vhmit
+
+clean_all() {
+    echo -e "${YLW}########### Cleaning Output Directory ############${NC}"
+    rm -rf "${objdir}" "$LOG_FILE" *.zip
+}
+
+make_defconfig() {
+    SECONDS=0
+    echo -e "${LGR}########### Generating Defconfig ############${NC}"
+    # English: Ensure the config file exists before trying to make
+    if [ ! -f "arch/arm64/configs/${DEVICE}_defconfig" ]; then
+        echo -e "${RED}Error: ${DEVICE}_defconfig not found!${NC}"
+        exit 1
+    fi
+    make -s ARCH=arm64 O=${objdir} CC=clang HOSTCC=clang ${DEVICE}_defconfig LLVM=1 LLVM_IAS=1 -j$(nproc --all)
+}
+
+compile_headers() {
+    echo -e "${YLW}########### Compiling Headers ############${NC}"
+    local HDR_PATH="${objdir}/arch/arm64/boot/usr"
+    make -j$(nproc --all) O=${objdir} ARCH=${ARCH} CC=clang HOSTCC=clang LLVM=1 LLVM_IAS=1 \
+         INSTALL_HDR_PATH="$HDR_PATH" headers_install
+    find "$HDR_PATH" -type f \( -name ".install" -o -name "..install.cmd" \) -delete
+    echo -e "${LGR}Compiled and cleaned headers in: $HDR_PATH${NC}"
+}
+
+compile() {
+    cd "${kernel_dir}"
+    echo -e "${LGR}########### Compiling kernel ############${NC}"
+    local TEMP_LOG=$(mktemp)
+    set -o pipefail
+    make -j$(nproc --all) \
+        O=${objdir} \
+        ARCH=${ARCH} \
+        CC=clang \
+        HOSTCC=clang \
+        CLANG_TRIPLE=aarch64-linux-gnu- \
+        CROSS_COMPILE=aarch64-linux-gnu- \
+        CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+        LLVM=1 \
+        LLVM_IAS=1 2>&1 | tee "$TEMP_LOG"
+
+    # # Captures the error status for manual handling if necessary.
+    local exit_status=$?
+    if [ $exit_status -ne 0 ]; then
+        echo -e "${RED}Error: Compilation failed! Generating log...${NC}"
+        mv "$TEMP_LOG" "$LOG_FILE"
+        echo -n "Rustbin Log: "
+        RESPONSE=$(curl -s -F "highlight=@$LOG_FILE" https://bin.cyberknight777.dev)
+        [[ "$RESPONSE" == *"bin.cyberknight777.dev"* ]] && echo -e "${LGR}${RESPONSE}${NC}" || echo -e "${RED}Upload Failed! Check the build_log.txt.${NC}"
+        exit $exit_status
+    else
+        # If the build was successful, we delete the temporary log without creating the build_log.txt file.
+        rm -f "$TEMP_LOG"
+        echo -e "${LGR}Kernel compiled successfully! No log file needed.${NC}"
+    fi
+}
+
+completion() {
+    LOCAL_BOOT="${objdir}/arch/arm64/boot"
+
+    if [[ -f "${LOCAL_BOOT}/Image" ]]; then
+        echo -e "${LGR}######### Packaging AnyKernel3 #########${NC}"
+
+        # # Clear the old folder if it exists and clone it
+        rm -rf "$anykernel"
+        git clone --depth=1 https://github.com/Vhmit/AnyKernel3.git -b ${DEVICE} "$anykernel"
+
+        # # 1. Treats DTB (as per its 'mv' reference)
+        if [[ -f "${LOCAL_BOOT}/dtb.img" ]]; then
+            mv "${LOCAL_BOOT}/dtb.img" "${LOCAL_BOOT}/dtb"
+        fi
+
+        # # 2. Copy the necessary files to the AnyKernel root directory
+        cp -f "${LOCAL_BOOT}/Image" "$anykernel/"
+        [[ -f "${LOCAL_BOOT}/dtb" ]] && cp -f "${LOCAL_BOOT}/dtb" "$anykernel/"
+        [[ -f "${LOCAL_BOOT}/dtbo.img" ]] && cp -f "${LOCAL_BOOT}/dtbo.img" "$anykernel/"
+
+        # # Enter the directory to generate the zip file
+        cd "$anykernel"
+
+        # # Remove old zip files and create a new one
+        find . -name "*.zip" -type f -delete
+        zip -r9 AnyKernel.zip * -x .git README.md *placeholder
+
+        # # Move to the kernel folder with the final name
+        cp AnyKernel.zip "$kernel_dir/$zip_name"
+
+        # cleaning
+        cd "$kernel_dir"
+        rm -rf "$anykernel"
+
+        echo -e "${LGR}#############################################${NC}"
+        echo -e "${LGR}####### Kernel packaged successfully! #######${NC}"
+        echo -e "${LGR}#############################################${NC}"
+
+	# Generation SHA256
+        echo -e "${YLW}Generating SHA256 checksum...${NC}"
+        SHA256=$(sha256sum "$zip_name" | awk '{print $1}')
+
+	# Upload to Gofile
+        echo -e "${YLW}Checking Gofile status...${NC}"
+        SERVER=$(curl -s https://api.gofile.io/servers | jq -r '.data.servers[0].name // "store1"')
+        echo -e "${YLW}Uploading ZIP to ${SERVER}...${NC}"
+        RESPONSE=$(curl -# -L -F "file=@$zip_name" "https://${SERVER}.gofile.io/contents/uploadfile")
+
+        if echo "$RESPONSE" | jq -e . >/dev/null 2>&1; then
+            DOWNLOAD_LINK=$(echo "$RESPONSE" | jq -r '.data.downloadPage')
+            echo -e "${LGR}Download Link: ${NC}${DOWNLOAD_LINK}"
+            echo -e "${YLW}SHA256 Checksum: ${NC}${SHA256}"
+        else
+            echo -e "${RED}Upload failed! Check the log.${NC}"
+            echo "$RESPONSE"
+        fi
+
+        echo -e "\n"
+    fi
+}
+
+# Execution
+check_deps
+clean_all
+SECONDS=0
+make_defconfig
+compile
+
+# Only run completion (AnyKernel3) if the -z flag is present
+if [ -f "${objdir}/arch/arm64/boot/Image" ]; then
+    if [ "$ZIP_FLAG" == "-z" ]; then
+        completion
+    else
+        compile_headers
+        echo -e "\n${YLW}Info: Flag -z not detected. Compilation finished without generating ZIP.${NC}"
+        echo -e "The generated files are located in: ${objdir}/arch/arm64/boot/"
+    fi
+
+    echo -e "\n${LGR}-------------------------------------------------------"
+    echo -e "Completed in: $((SECONDS / 60)) minute(s) and $((SECONDS % 60)) second(s)!"
+    echo -e "-------------------------------------------------------${NC}"
+else
+    echo -e "\n${RED}#############################################${NC}"
+    echo -e "${RED}######## Kernel compilation failed! ########${NC}"
+    echo -e "${RED}#############################################${NC}"
+    exit 1
+fi
+
+cd ${kernel_dir}
