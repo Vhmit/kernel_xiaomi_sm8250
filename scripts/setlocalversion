@@ -97,13 +97,9 @@ scm_version()
 			# core.abbrev settings and/or total number of
 			# objects in the current repository - passing
 			# --abbrev=12 ensures a minimum of 12, and the
-			# awk substr() then picks the 'g' and first 12
-			# hex chars.
+			# awk substr() then picks the first 12 hex chars (skipping 'g').
 			if atag="$(git describe --abbrev=12 2>/dev/null)"; then
-				echo "$atag" | awk -F- '{printf("-%05d-%s", $(NF-1),substr($(NF),0,13))}'
-
-			# If we don't have a tag at all we print -g{commitish},
-			# again using exactly 12 hex chars.
+				echo "$atag" | awk -F- '{printf("/%s", substr($(NF),2,12))}'
 			else
 				head="$(echo $head | cut -c1-12)"
 				printf '%s%s' / $head
@@ -113,19 +109,6 @@ scm_version()
 		# Is this git on svn?
 		if git config --get svn-remote.svn.url >/dev/null; then
 			printf -- '-svn%s' "`git svn find-rev $head`"
-		fi
-
-		# Check for uncommitted changes.
-		# First, with git-status, but --no-optional-locks is only
-		# supported in git >= 2.14, so fall back to git-diff-index if
-		# it fails. Note that git-diff-index does not refresh the
-		# index, so it may give misleading results. See
-		# git-update-index(1), git-diff-index(1), and git-status(1).
-		if {
-			git --no-optional-locks status -uno --porcelain 2>/dev/null ||
-			git diff-index --name-only HEAD
-		} | grep -qvE '^(.. )?scripts/package'; then
-			printf '%s' -dirty
 		fi
 
 		# All done with git
@@ -172,7 +155,7 @@ collect_files()
 
 	for file; do
 		case "$file" in
-		*\~*)
+		*\~*|*localversion-st*)
 			continue
 			;;
 		esac
@@ -200,9 +183,9 @@ fi
 
 # localversion* files in the build and source directory
 res="$(collect_files localversion*)"
-# if test ! "$srctree" -ef .; then
-# 	res="$res$(collect_files "$srctree"/localversion*)"
-# fi
+if test ! "$srctree" -ef .; then
+	res="$res$(collect_files "$srctree"/localversion*)"
+fi
 
 # CONFIG_LOCALVERSION and LOCALVERSION (if set)
 res="${res}${CONFIG_LOCALVERSION}${LOCALVERSION}"
