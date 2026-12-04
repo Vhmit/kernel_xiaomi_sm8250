@@ -6,6 +6,11 @@ this file is for attribution only of alioth
 #include "xiaomi-sm8250-common.dtsi"
 #include "alioth-audio-overlay.dtsi"
 
+/* Bind the battery capacity sensor consumed by the soc thermal zone. */
+&bcl_soc {
+	status = "okay";
+};
+
 &firmware {
 	android {
 		compatible = "android,firmware";
