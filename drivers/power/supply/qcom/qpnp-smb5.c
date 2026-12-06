@@ -3163,10 +3163,27 @@ static int smb5_batt_get_prop(struct power_supply *psy,
 		rc = smblib_get_prop_from_bms(chg,
 				POWER_SUPPLY_PROP_CHARGE_COUNTER, val);
 		break;
-	case POWER_SUPPLY_PROP_CYCLE_COUNT:
+	case POWER_SUPPLY_PROP_CYCLE_COUNT: {
+		struct power_supply *verify;
+		union power_supply_propval cycles = { .intval = -1 };
+
+		/* Prefer the pack counter when it is available. */
+		verify = power_supply_get_by_name("batt_verify");
+		if (verify) {
+			rc = power_supply_get_property(verify,
+					POWER_SUPPLY_PROP_MAXIM_BATT_CYCLE_COUNT,
+					&cycles);
+			power_supply_put(verify);
+			if (!rc && cycles.intval >= 0) {
+				val->intval = cycles.intval;
+				break;
+			}
+		}
+
 		rc = smblib_get_prop_from_bms(chg,
 				POWER_SUPPLY_PROP_CYCLE_COUNT, val);
 		break;
+	}
 	case POWER_SUPPLY_PROP_RECHARGE_SOC:
 		val->intval = chg->auto_recharge_soc;
 		break;
