@@ -5562,10 +5562,21 @@ error:
 
 int dsi_panel_apply_hbm_mode(struct dsi_panel *panel)
 {
+	int rc;
+
 	if (!panel)
 		return -EINVAL;
 
 	/* Keep thermal limits, FOD arbitration and Xiaomi HBM state together. */
-	return dsi_panel_set_disp_param(panel, panel->hbm_mode ?
+	rc = dsi_panel_set_disp_param(panel, panel->hbm_mode ?
 			DISPPARAM_HBM_ON : DISPPARAM_HBM_OFF);
+	if (rc || !panel->hbm_mode || !panel->mi_cfg.hbm_51_ctrl_flag ||
+	    !panel->mi_cfg.hbm_brightness || panel->mi_cfg.thermal_hbm_disabled ||
+	    panel->mi_cfg.fod_hbm_enabled || panel->mi_cfg.fod_backlight_flag ||
+	    panel->mi_cfg.in_aod || !panel->bl_config.bl_level)
+		return rc;
+
+	/* Restore the panel level after HBM-on commands that write DBV zero. */
+	return dsi_panel_set_backlight(panel,
+			min(panel->bl_config.bl_level, panel->bl_config.bl_max_level));
 }
